@@ -1328,7 +1328,7 @@
           d.querySelector("#pm-save-design-links").onclick = async function () {
             var btn = this; btn.disabled = true;
             try {
-              await api("/api/designs/" + encodeURIComponent(B.id) + "/stories", "PUT", { story_ids: $("#pm-dialog input:checked").map(function (x) { return x.value; }) });
+              await api("/api/designs/" + encodeURIComponent(B.id) + "/stories", "PUT", { story_ids: $$("#pm-dialog input:checked").map(function (x) { return x.value; }) });
               closeDialog(); await refresh(); toast("Đã cập nhật liên kết.");
             } catch (e) { btn.disabled = false; report(e); }
           };

@@ -212,6 +212,52 @@ try {
     await a.close();
   });
 
+  await test("trang review: Chọn user story và Lưu liên kết", async () => {
+    const created = await api(M, "POST", "/api/projects", {
+      name: "Dự án kiểm thử liên kết review",
+      stories: [{ title: "Story liên kết từ review" }, { title: "Story không chọn" }],
+    });
+    const projectId = created.project.id;
+    const data = await api(M, "GET", "/api/projects/" + projectId);
+    const story = data.stories.find(x => x.title === "Story liên kết từ review");
+    assert.ok(story);
+    const design = await api(M, "POST", "/api/designs", { title: "Design kiểm thử liên kết", project_id: projectId, author: "member@holatech.tech" });
+    assert.deepEqual((await api(M, "GET", "/api/designs/" + design.id + "/stories")).linked, []);
+
+    const review = await open(M, "/d/" + design.id + "/review");
+    try {
+      assert.equal(new URL(review.url()).pathname, "/d/" + design.id + "/review");
+      await review.waitForSelector("#pm-edit-design-links", { visible: true, timeout: 10000 });
+      await review.click("#pm-edit-design-links");
+      const checkbox = '#pm-dialog input[value="' + story.id + '"]';
+      await review.waitForSelector(checkbox, { visible: true, timeout: 10000 });
+      await review.click(checkbox);
+      assert.equal(await review.$eval(checkbox, e => e.checked), true);
+      await review.click("#pm-save-design-links");
+      await review.waitForFunction(() => {
+        const t = document.querySelector("#pm-toast");
+        return t && !t.hidden && t.textContent.trim() !== "";
+      }, { timeout: 10000 });
+      const toast = await review.$eval("#pm-toast", e => ({ text: e.textContent, error: e.className === "error" }));
+      assert.deepEqual(toast, { text: "Đã cập nhật liên kết.", error: false });
+
+      const saved = await api(M, "GET", "/api/designs/" + design.id + "/stories");
+      assert.deepEqual(saved.linked.map(x => x.id), [story.id]);
+      const savedStory = await api(M, "GET", "/api/stories/" + story.id);
+      assert.deepEqual(savedStory.story.design_ids, [design.id]);
+
+      await review.reload({ waitUntil: "networkidle0" });
+      await review.waitForFunction(t => (document.querySelector("#pm-design-stories")?.textContent || "").includes(t), { timeout: 10000 }, story.title);
+      assert.ok(!(await review.$eval("#pm-design-stories", e => e.textContent)).includes("Story không chọn"));
+      await review.click("#pm-edit-design-links");
+      await review.waitForSelector(checkbox, { timeout: 10000 });
+      assert.deepEqual(await review.evaluate(() => Array.from(document.querySelectorAll("#pm-dialog input:checked"), e => e.value)), [story.id]);
+      assert.deepEqual(errors, []);
+    } finally {
+      await review.close();
+    }
+  });
+
   assert.deepEqual(errors, []);
   console.log("Browser: " + passed + " passed");
 } catch (e) {
