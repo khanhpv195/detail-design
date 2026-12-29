@@ -71,3 +71,75 @@ This creates an isolated temporary directory, applies local migrations, starts s
 - **Never deploy to production or touch remote D1 from a dev machine.** Do not run `wrangler deploy`, `wrangler d1 ... --remote`, `wrangler secret`, or equivalent Cloudflare API calls.
 - Work on a branch and open a pull request to `main`. Do not push directly to `main`.
 - Deployments and production migrations are done only by the maintainer.
+
+
+## MCP server and REST API for agents
+
+Claude Code and other agents can connect directly to read projects, designs, stories, documents and comments, add comments, and submit designs, instead of downloading Markdown files.
+
+### Create a personal token
+
+1. Sign in to the web app and open **Token API** in the top bar (https://detail-design.khanhpoly.workers.dev/tokens).
+2. Enter a name and click **+ Tạo token**. The token (`dd_...`) is shown **once**; copy it and store it somewhere safe.
+3. The same page lists your tokens (prefix, created, last used) and lets you revoke them. A revoked token is rejected immediately.
+
+A token acts as its owner with exactly that user's web permissions (for example the Singular-only reviewer only sees Singular). Only a SHA-256 hash of the token is stored. Each user can have up to 20 active tokens.
+
+### Add it to Claude Code
+
+```sh
+claude mcp add --transport http detail-design https://detail-design.khanhpoly.workers.dev/mcp --header "Authorization: Bearer dd_xxx"
+```
+
+Replace `dd_xxx` with your token. Then ask Claude to list designs, read a design, or comment. Other MCP clients that support Streamable HTTP work the same way: URL `https://detail-design.khanhpoly.workers.dev/mcp`, header `Authorization: Bearer dd_xxx`.
+
+### MCP tools
+
+| Tool | Purpose |
+|---|---|
+| `list_projects` | Projects you can see, with ids and counts |
+| `list_designs` | Designs, filtered by `project`, `status`, `query`, paged |
+| `get_design` | Metadata, versions, Markdown, structured content, linked stories, all comments |
+| `list_comments` | Comments of a design with ids, authors, sections |
+| `add_comment` | Add a comment as the token owner; optional `section` anchor (`general`, `meta`, `s1`..`s6`) |
+| `list_stories` / `get_story` | User stories of a project / one story with comments |
+| `list_documents` / `get_document` | Project documents / one document as Markdown |
+| `submit_design` | Submit a new design, or a new version of an existing one, for review |
+
+Approving, requesting changes and deleting are not available through MCP or the API; use the web app.
+
+### REST API
+
+The same operations are available under `/api/v1` with the same bearer token:
+
+```sh
+curl -s -H "Authorization: Bearer dd_xxx" "https://detail-design.khanhpoly.workers.dev/api/v1/designs?project=juuse&status=review"
+curl -s -H "Authorization: Bearer dd_xxx" "https://detail-design.khanhpoly.workers.dev/api/v1/designs/<design_id>"
+curl -s -X POST -H "Authorization: Bearer dd_xxx" -H "content-type: application/json" \
+  -d '{"body":"Looks good, one question about s4","section":"s4"}' \
+  "https://detail-design.khanhpoly.workers.dev/api/v1/designs/<design_id>/comments"
+```
+
+| Method and path | Tool |
+|---|---|
+| `GET /api/v1` | Endpoint index |
+| `GET /api/v1/me` | Token owner |
+| `GET /api/v1/projects` | `list_projects` |
+| `GET /api/v1/designs?project=&status=&query=&page=&page_size=` | `list_designs` |
+| `GET /api/v1/designs/{id}?version=` | `get_design` |
+| `GET /api/v1/designs/{id}/comments` | `list_comments` |
+| `POST /api/v1/designs/{id}/comments` | `add_comment` |
+| `POST /api/v1/designs` | `submit_design` (new design) |
+| `POST /api/v1/designs/{id}/submit` | `submit_design` (new version) |
+| `GET /api/v1/projects/{project}/stories?status=` | `list_stories` |
+| `GET /api/v1/stories/{id}` | `get_story` |
+| `GET /api/v1/projects/{project}/documents` | `list_documents` |
+| `GET /api/v1/projects/{project}/documents/{document}?version=` | `get_document` |
+
+Requests without a valid, non-revoked token get HTTP 401. Errors return `{"error": "...", ...}` with the same status codes as the web API.
+
+### Implementation notes
+
+- `/mcp` and `/api/v1/*` are handled before the Cloudflare Access check and accept only `Authorization: Bearer dd_...`. A separate Cloudflare Access application bypasses Access for those paths so clients without an Access session can reach the Worker. All other paths still require Access.
+- Tool calls re-run the existing web handlers in-process with the token owner's identity, so validation, permissions and submit notifications (Lark, review webhook, Jira) are the same as on the web.
+- Tokens live in the `api_tokens` table (migration `0008_api_tokens.sql`).

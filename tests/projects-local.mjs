@@ -141,6 +141,10 @@ try {
       code = code || docs;
     }
     if (code === 0 || process.argv.includes("--continue")) {
+      const mcp = await runNode("mcp-test.mjs", env);
+      code = code || mcp;
+    }
+    if (code === 0 || process.argv.includes("--continue")) {
       const extra = await runNode("root-delete.mjs", env);
       code = code || extra;
     }

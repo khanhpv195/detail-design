@@ -481,7 +481,7 @@ function accessDenied(path) {
 // ---------------- Pages ----------------
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]); }
 function page(title, bodyHtml, pageName, boot = {}) {
-  return "<!DOCTYPE html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light\">\n<title>" + esc(title) + "</title>\n<link rel=\"stylesheet\" href=\"/static/template.css\">\n<link rel=\"stylesheet\" href=\"/static/app.css\">\n<link rel=\"stylesheet\" href=\"/static/projects.css\">\n</head>\n<body data-page=\"" + esc(pageName) + "\">\n" + bodyHtml + "\n<script>window.__BOOT__ = " + JSON.stringify(boot).replace(/</g, "\\u003c") + ";<\/script>\n<script src=\"/static/app.js\"><\/script>\n<script src=\"/static/story-import.js\"><\/script>\n<script src=\"/static/projects.js\"><\/script>\n</body>\n</html>";
+  return "<!DOCTYPE html>\n<html lang=\"vi\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<meta name=\"color-scheme\" content=\"light\">\n<title>" + esc(title) + "</title>\n<link rel=\"stylesheet\" href=\"/static/template.css\">\n<link rel=\"stylesheet\" href=\"/static/app.css\">\n<link rel=\"stylesheet\" href=\"/static/projects.css\">\n</head>\n<body data-page=\"" + esc(pageName) + "\">\n" + bodyHtml + "\n<script>window.__BOOT__ = " + JSON.stringify(boot).replace(/</g, "\\u003c") + ";<\/script>\n<script src=\"/static/app.js\"><\/script>\n<script src=\"/static/story-import.js\"><\/script>\n<script src=\"/static/projects.js\"><\/script>\n<script src=\"/static/tokens.js\"><\/script>\n</body>\n</html>";
 }
 function userBoot(u, project) {
   if (!u) return null;
@@ -575,7 +575,7 @@ function storedContent(d, latest) {
   return latest ? latest.content : null;
 }
 function topbar() {
-  return '<header class="topbar no-print"><div class="topbar-in"><a class="brand" href="/">Detail Design<span>Holatech</span></a><a class="topnav" href="/">Dự án</a><a class="topnav" href="/designs">Danh sách design</a></div></header>';
+  return '<header class="topbar no-print"><div class="topbar-in"><a class="brand" href="/">Detail Design<span>Holatech</span></a><a class="topnav" href="/">Dự án</a><a class="topnav" href="/designs">Danh sách design</a><a class="topnav" href="/tokens">Token API</a></div></header>';
 }
 
 
@@ -1340,14 +1340,555 @@ async function projectsApi(req, env, user, path, method) {
   }
 }
 
+// ---------------- Personal API tokens, MCP server and REST API v1 ----------------
+// Người dùng đã đăng nhập tạo token cá nhân (dd_...) tại /tokens. Claude Code / agent gọi
+// POST /mcp (MCP Streamable HTTP, JSON-RPC) hoặc /api/v1/* (REST) với header "Authorization: Bearer dd_...".
+// Mọi thao tác chạy lại đúng handler của web (routeApp) với danh tính chủ token, nên quyền giống hệt web.
+const API_TOKEN_RE = /^dd_[A-Za-z0-9_-]{32,128}$/;
+const MAX_ACTIVE_TOKENS = 20;
+const MCP_PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const MCP_LATEST_PROTOCOL = "2025-06-18";
+const COMMENT_SECTIONS = ["general", "meta", "s1", "s2", "s3", "s4", "s5", "s6"];
+
+function isTokenApiPath(path) {
+  return path === "/mcp" || path.startsWith("/mcp/") || path === "/api/v1" || path.startsWith("/api/v1/");
+}
+function b64url(bytes) {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function sha256Hex(s) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function emailAllowed(email) {
+  return ALLOWED_EMAIL_DOMAINS.some((d) => email.endsWith("@" + d)) || EXTRA_ALLOWED_EMAILS.includes(email);
+}
+function tokenOut(t) {
+  return { id: t.id, name: t.name, prefix: t.prefix, created_at: t.created_at, last_used_at: t.last_used_at || null, revoked_at: t.revoked_at || null };
+}
+function sameOriginOrNone(req) {
+  const origin = req.headers.get("origin");
+  return !origin || origin === new URL(req.url).origin;
+}
+
+// Quản lý token trên web (xác thực bằng Cloudflare Access như các trang khác).
+async function tokensApi(req, env, user, path, method) {
+  if (!(path === "/api/tokens" || path.startsWith("/api/tokens/") || path === "/tokens")) return null;
+  if (user.bot || !user.email) return json({ error: "Chỉ người dùng đã đăng nhập mới quản lý được token" }, 403);
+  if (path === "/tokens") {
+    if (method !== "GET") return json({ error: "Phương thức không được hỗ trợ" }, 405);
+    return html(page("Token API — Detail Design", topbar() + '<main class="wrap" id="tokens-app"><div class="empty">Đang tải…</div></main>', "tokens", { user: userBoot(user) }));
+  }
+  if (method !== "GET" && !sameOriginOrNone(req)) return json({ error: "Yêu cầu không cùng nguồn" }, 403);
+  if (path === "/api/tokens" && method === "GET") {
+    const rows = await dbAll(env, "SELECT * FROM api_tokens WHERE user_email = ? ORDER BY created_at DESC, id", user.email);
+    return json({ tokens: rows.map(tokenOut) });
+  }
+  if (path === "/api/tokens" && method === "POST") {
+    const body = (await readJson(req)) || {};
+    const name = str(body.name, 80).trim() || "Claude";
+    const active = await dbOne(env, "SELECT COUNT(*) AS n FROM api_tokens WHERE user_email = ? AND revoked_at IS NULL", user.email);
+    if (active && active.n >= MAX_ACTIVE_TOKENS) return json({ error: "Bạn đã có " + MAX_ACTIVE_TOKENS + " token đang hoạt động. Hãy thu hồi bớt trước khi tạo mới." }, 409);
+    const raw = new Uint8Array(32);
+    crypto.getRandomValues(raw);
+    const token = "dd_" + b64url(raw);
+    const id = newId();
+    const t = nowIso();
+    await stmt(env, "INSERT INTO api_tokens (id, user_email, name, token_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id, user.email, name, await sha256Hex(token), token.slice(0, 9), t).run();
+    await logEvent(env, null, "api_token_created", { token_id: id, name, by: user.email });
+    return json({ token, info: tokenOut({ id, name, prefix: token.slice(0, 9), created_at: t }) }, 201);
+  }
+  const m = path.match(/^\/api\/tokens\/([A-Za-z0-9_-]+)$/);
+  if (m && method === "DELETE") {
+    const row = await dbOne(env, "SELECT * FROM api_tokens WHERE id = ? AND user_email = ?", m[1], user.email);
+    if (!row) return json({ error: "Không tìm thấy token" }, 404);
+    if (!row.revoked_at) {
+      await stmt(env, "UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_email = ?", nowIso(), row.id, user.email).run();
+      await logEvent(env, null, "api_token_revoked", { token_id: row.id, name: row.name, by: user.email });
+    }
+    return json({ ok: true });
+  }
+  return json({ error: "Không tìm thấy" }, 404);
+}
+
+// Xác thực Bearer token. Trả về { user, token } hoặc null.
+async function authenticateApiToken(req, env) {
+  const h = req.headers.get("authorization") || "";
+  const m = h.match(/^Bearer\s+(\S+)\s*$/i);
+  if (!m || !API_TOKEN_RE.test(m[1])) return null;
+  const row = await dbOne(env, "SELECT * FROM api_tokens WHERE token_hash = ?", await sha256Hex(m[1]));
+  if (!row || row.revoked_at) return null;
+  const email = String(row.user_email || "").trim().toLowerCase();
+  if (!email || !emailAllowed(email)) return null;
+  try { await stmt(env, "UPDATE api_tokens SET last_used_at = ? WHERE id = ?", nowIso(), row.id).run(); } catch (e) { console.error("token last_used failed", String(e)); }
+  return { user: { email, name: displayNameFor(email), canApprove: email === APPROVER_EMAIL, viaToken: row.id }, token: row };
+}
+function unauthorized(message) {
+  return json({ error: message || "Cần token API cá nhân hợp lệ: header Authorization: Bearer dd_..." }, 401, { "www-authenticate": 'Bearer realm="detail-design"' });
+}
+
+// Gọi lại router của web với danh tính chủ token.
+async function internalCall(env, ctx, origin, user, method, path, body) {
+  const init = { method, headers: { "content-type": "application/json", accept: "application/json" } };
+  if (body !== undefined) init.body = JSON.stringify(body);
+  const res = await routeApp(new Request(origin + path, init), env, ctx, user);
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { text }; }
+  return { status: res.status, ok: res.status >= 200 && res.status < 300, data };
+}
+class ToolError extends Error {
+  constructor(status, message, extra = {}) { super(message); this.status = status; this.extra = extra; }
+}
+function unwrap(r) {
+  if (!r.ok) {
+    const d = r.data && typeof r.data === "object" ? r.data : {};
+    const { error, ...rest } = d;
+    throw new ToolError(r.status, error || ("HTTP " + r.status), rest);
+  }
+  return r.data;
+}
+function argStr(args, key, max = 200) {
+  const v = args[key];
+  if (v === undefined || v === null) return "";
+  if (typeof v !== "string") throw new ToolError(400, key + " phải là chuỗi");
+  return v.trim().slice(0, max);
+}
+function argInt(args, key) {
+  const v = args[key];
+  if (v === undefined || v === null || v === "") return null;
+  const n = typeof v === "number" ? v : parseInt(String(v), 10);
+  if (!Number.isInteger(n)) throw new ToolError(400, key + " phải là số nguyên");
+  return n;
+}
+function needStr(args, key, max = 200) {
+  const v = argStr(args, key, max);
+  if (!v) throw new ToolError(400, "Thiếu " + key);
+  return v;
+}
+// Tham số project: id, tên hoặc tên cũ (alias). Trả về project hoặc null nếu bỏ trống.
+function projectArg(env, user, args) {
+  const v = argStr(args, "project", 200);
+  if (!v) return null;
+  const p = projectById(env, v) || resolveProject(env, v);
+  if (isSingularReviewer(user) && (!p || p.id !== "singular")) throw new ToolError(403, SINGULAR_ONLY_MSG);
+  if (!p) throw new ToolError(404, "Không tìm thấy dự án: " + v);
+  return p;
+}
+function commentOut(c) {
+  return { id: c.id, version: c.version, section: c.section, body: c.body, author: c.author, role: c.role, kind: c.kind, created_at: c.created_at };
+}
+async function designMarkdown(env, origin, user, id, version) {
+  const r = await internalCall(env, null, origin, user, "GET", "/api/designs/" + encodeURIComponent(id) + "/export.md" + (version ? "?v=" + version : ""));
+  if (!r.ok) return null;
+  return r.data && typeof r.data.text === "string" ? r.data.text : null;
+}
+
+const TOOLS = [
+  {
+    name: "list_projects",
+    description: "List the projects you can see, with ids, names, archive state and counts of stories, designs and documents. Use a project id or name as the 'project' argument of other tools.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_designs",
+    description: "List detail designs (id, title, project, Jira key, author, reviewer, status, latest version, updated time). Filter by project (id or name), status (draft, review, changes, approved) and a text query on title or Jira key. Paged.",
+    inputSchema: { type: "object", properties: {
+      project: { type: "string", description: "Project id or name. Omit for all projects." },
+      status: { type: "string", enum: ["draft", "review", "changes", "approved"], description: "Filter by design status." },
+      query: { type: "string", description: "Search text matched against title and Jira key." },
+      page: { type: "integer", minimum: 1, description: "Page number, starting at 1." },
+      page_size: { type: "integer", minimum: 1, maximum: 100, description: "Items per page (default 20, max 100)." },
+    }, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_design",
+    description: "Read one detail design: metadata, version history, the content as Markdown (same layout as the web export), the structured content, linked user stories, and all comments with ids, authors, sections and kinds. Optionally pick an older version.",
+    inputSchema: { type: "object", properties: {
+      design_id: { type: "string", description: "Design id from list_designs." },
+      version: { type: "integer", minimum: 1, description: "Version number to read. Omit for the latest submitted version." },
+    }, required: ["design_id"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_comments",
+    description: "List all comments on a design, oldest first, with ids, authors, section anchors (general, meta, s1..s6), kind (comment, request_changes, approve) and version.",
+    inputSchema: { type: "object", properties: {
+      design_id: { type: "string", description: "Design id." },
+    }, required: ["design_id"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "add_comment",
+    description: "Add a comment to a design as the token owner (shown with your name, exactly like commenting on the web). Optionally attach it to a section anchor. Threaded replies are not supported by the app.",
+    inputSchema: { type: "object", properties: {
+      design_id: { type: "string", description: "Design id." },
+      body: { type: "string", description: "Comment text (max 5000 characters)." },
+      section: { type: "string", enum: COMMENT_SECTIONS, description: "Section anchor: general (default), meta, s1..s6." },
+      anchor: { type: "string", enum: COMMENT_SECTIONS, description: "Alias of section." },
+      version: { type: "integer", minimum: 0, description: "Design version the comment refers to. Default: latest version." },
+    }, required: ["design_id", "body"], additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+  {
+    name: "list_stories",
+    description: "List the user stories of a project (code, title, role, want, benefit, acceptance criteria, status, priority, linked design ids).",
+    inputSchema: { type: "object", properties: {
+      project: { type: "string", description: "Project id or name." },
+      status: { type: "string", enum: ["draft", "review", "approved"], description: "Optional status filter." },
+    }, required: ["project"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_story",
+    description: "Read one user story with its acceptance criteria, linked designs and story comments.",
+    inputSchema: { type: "object", properties: {
+      story_id: { type: "string", description: "Story id." },
+    }, required: ["story_id"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_documents",
+    description: "List the documents of a project (PRD, FDD, open questions, other), with ids, slugs, kinds and latest version labels.",
+    inputSchema: { type: "object", properties: {
+      project: { type: "string", description: "Project id or name." },
+    }, required: ["project"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_document",
+    description: "Read one project document as Markdown, with its version list. Pick a version by version id or label; default is the latest.",
+    inputSchema: { type: "object", properties: {
+      project: { type: "string", description: "Project id or name." },
+      document: { type: "string", description: "Document id or slug." },
+      version: { type: "string", description: "Version id or version label. Omit for the latest." },
+    }, required: ["project", "document"], additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "submit_design",
+    description: "Submit a detail design for review, exactly like the web 'Gửi review' button (same validation, status change, Lark, review webhook and Jira notifications). Without design_id it creates a new design and submits it; with design_id it submits a new version of that design. content is the structured design content (see get_design 'content'); if omitted for an existing design, its saved draft or latest version is submitted. Approving, requesting changes and deleting are not available through the API.",
+    inputSchema: { type: "object", properties: {
+      design_id: { type: "string", description: "Existing design id to submit a new version of. Omit to create a new design." },
+      project: { type: "string", description: "Project id or name. Required for a new design unless content.project is set." },
+      title: { type: "string", description: "Feature title for a new design (content.title wins if both are given)." },
+      jira: { type: "string", description: "Jira key, e.g. JUUS-123." },
+      author: { type: "string", description: "Author display name. Default for a new design: the token owner." },
+      story_ids: { type: "array", items: { type: "string" }, description: "User story ids of the same project to link to a new design." },
+      content: { type: "object", description: "Structured design content: title, project, jira, author, reviewer, s1 {problem, notDoing, acceptance[{text, done}]}, s2 [{part, impact, note}], s3 {steps[], rules, edges[{situation, handling, message}], diagram}, s4 {na, naReason, tables[{name, kind, columns[{col, meaning, type, nullable, def, note}], index, fk, migration}]}, s5 [{text, done}], s5na, s5naReason, s6 [{q, who, answer}]." },
+      note: { type: "string", description: "Change note for the version history." },
+    }, additionalProperties: false },
+    annotations: { readOnlyHint: false, destructiveHint: false },
+  },
+];
+
+async function runTool(name, args, env, ctx, user, origin) {
+  args = args && typeof args === "object" && !Array.isArray(args) ? args : {};
+  const call = (method, path, body) => internalCall(env, ctx, origin, user, method, path, body);
+  switch (name) {
+    case "list_projects": {
+      const d = unwrap(await call("GET", "/api/projects"));
+      return { projects: (d.projects || []).map((p) => { const { lark_webhook_masked, ...rest } = p; return rest; }) };
+    }
+    case "list_designs": {
+      const sp = new URLSearchParams();
+      const p = projectArg(env, user, args);
+      if (p) sp.set("project", p.name);
+      const status = argStr(args, "status", 20);
+      if (status) {
+        if (!STATUS_LABEL[status]) throw new ToolError(400, "status không hợp lệ (draft, review, changes, approved)");
+        sp.set("status", status);
+      }
+      const q = argStr(args, "query", 200);
+      if (q) sp.set("q", q);
+      const pageNo = argInt(args, "page"), size = argInt(args, "page_size");
+      sp.set("page", String(pageNo && pageNo > 0 ? pageNo : 1));
+      if (size) sp.set("page_size", String(size));
+      const d = unwrap(await call("GET", "/api/designs?" + sp.toString()));
+      return { designs: d.designs, page: d.page, page_size: d.page_size, total: d.total, pages: d.pages, counts: d.counts };
+    }
+    case "get_design": {
+      const id = needStr(args, "design_id", 64);
+      const version = argInt(args, "version");
+      const d = unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id)));
+      let content = d.latest ? d.latest.content : null;
+      let shown = d.latest ? d.latest.version : 0;
+      let source = d.latest ? "version" : "none";
+      if (version) {
+        const v = unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id) + "/version?v=" + version));
+        content = v.content; shown = v.version; source = "version";
+      } else if (!content && d.draft) { content = d.draft; source = "draft"; }
+      const markdown = shown ? await designMarkdown(env, origin, user, id, shown) : null;
+      const stories = unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id) + "/stories"));
+      return {
+        design: d.design,
+        url: origin + "/d/" + id + "/review",
+        shown_version: shown,
+        content_source: source,
+        has_unsubmitted_draft: !!d.design.has_draft,
+        versions: d.versions,
+        linked_stories: stories.linked || [],
+        content,
+        markdown,
+        comments: (d.comments || []).map(commentOut),
+      };
+    }
+    case "list_comments": {
+      const id = needStr(args, "design_id", 64);
+      const d = unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id)));
+      return { design_id: id, comments: (d.comments || []).map(commentOut) };
+    }
+    case "add_comment": {
+      const id = needStr(args, "design_id", 64);
+      if (typeof args.body !== "string" || !args.body.trim()) throw new ToolError(400, "Nội dung comment trống");
+      if (args.reply_to !== undefined && args.reply_to !== null) throw new ToolError(400, "Ứng dụng không hỗ trợ trả lời theo luồng (reply_to); hãy gửi comment mới và nhắc tới comment cũ trong nội dung");
+      const section = argStr(args, "section", 20) || argStr(args, "anchor", 20);
+      if (section && !COMMENT_SECTIONS.includes(section)) throw new ToolError(400, "section không hợp lệ (" + COMMENT_SECTIONS.join(", ") + ")");
+      const payload = { body: args.body };
+      if (section) payload.section = section;
+      const version = argInt(args, "version");
+      if (version !== null) payload.version = version;
+      const before = unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id)));
+      const known = new Set((before.comments || []).map((c) => c.id));
+      const r = unwrap(await call("POST", "/api/designs/" + encodeURIComponent(id) + "/comments", payload));
+      const comments = (r.comments || []).map(commentOut);
+      const created = comments.filter((c) => !known.has(c.id));
+      return { ok: true, design_id: id, comment: created[created.length - 1] || null, comments };
+    }
+    case "list_stories": {
+      const p = projectArg(env, user, args);
+      if (!p) throw new ToolError(400, "Thiếu project");
+      const d = unwrap(await call("GET", "/api/projects/" + encodeURIComponent(p.id) + "/stories"));
+      const status = argStr(args, "status", 20);
+      const stories = status ? (d.stories || []).filter((s) => s.status === status) : d.stories;
+      return { project: { id: p.id, name: p.name }, stories };
+    }
+    case "get_story": {
+      const sid = needStr(args, "story_id", 64);
+      return unwrap(await call("GET", "/api/stories/" + encodeURIComponent(sid)));
+    }
+    case "list_documents": {
+      const p = projectArg(env, user, args);
+      if (!p) throw new ToolError(400, "Thiếu project");
+      const d = unwrap(await call("GET", "/api/projects/" + encodeURIComponent(p.id) + "/documents"));
+      return { project: { id: p.id, name: p.name }, documents: d.documents };
+    }
+    case "get_document": {
+      const p = projectArg(env, user, args);
+      if (!p) throw new ToolError(400, "Thiếu project");
+      const ref = needStr(args, "document", 200);
+      const version = argStr(args, "version", 200);
+      const d = unwrap(await call("GET", "/api/projects/" + encodeURIComponent(p.id) + "/documents/" + encodeURIComponent(ref) + (version ? "?version=" + encodeURIComponent(version) : "")));
+      return { project: { id: p.id, name: p.name }, ...d, markdown: d.current_version ? d.current_version.body_md : null };
+    }
+    case "submit_design":
+      return submitDesignTool(args, env, ctx, user, origin);
+    default:
+      throw new ToolError(404, "Unknown tool: " + name);
+  }
+}
+
+async function submitDesignTool(args, env, ctx, user, origin) {
+  const call = (method, path, body) => internalCall(env, ctx, origin, user, method, path, body);
+  if (args.content !== undefined && (typeof args.content !== "object" || args.content === null || Array.isArray(args.content))) throw new ToolError(400, "content phải là object");
+  const note = typeof args.note === "string" ? args.note : "";
+  let id = argStr(args, "design_id", 64);
+  let created = false;
+  if (id) {
+    // Kiểm tra quyền xem trước khi ghi.
+    unwrap(await call("GET", "/api/designs/" + encodeURIComponent(id)));
+  } else {
+    const c = args.content || {};
+    const p = projectArg(env, user, args) || (typeof c.project === "string" && c.project.trim() ? projectArg(env, user, { project: c.project }) : null);
+    if (!p) throw new ToolError(400, "Thiếu project cho design mới");
+    const createBody = { project_id: p.id };
+    const title = argStr(args, "title", 300) || (typeof c.title === "string" ? c.title : "");
+    const jira = argStr(args, "jira", 60) || (typeof c.jira === "string" ? c.jira : "");
+    const author = argStr(args, "author", 120) || (typeof c.author === "string" && c.author.trim() ? c.author.trim() : user.name);
+    if (title) createBody.title = title;
+    if (jira) createBody.jira = jira;
+    createBody.author = author;
+    if (args.story_ids !== undefined) createBody.story_ids = args.story_ids;
+    const r = unwrap(await call("POST", "/api/designs", createBody));
+    id = r.id;
+    created = true;
+  }
+  const submitBody = {};
+  if (!args.content && !created) {
+    // Web luôn gửi nội dung từ trình soạn; agent có thể bỏ trống: dùng bản nháp đã lưu, nếu không có thì phiên bản mới nhất.
+    const d = await getDesign(env, id);
+    let base = null;
+    try { base = d && d.draft_json ? JSON.parse(d.draft_json) : null; } catch { base = null; }
+    if (!base) { const v = await getVersion(env, id, null); base = v ? withProject(v, d).content : null; }
+    if (base) submitBody.content = base;
+  }
+  if (args.content) {
+    const content = { ...args.content };
+    if (!content.project) {
+      const p = projectArg(env, user, args);
+      if (p) content.project = p.name;
+    }
+    submitBody.content = content;
+  }
+  if (note) submitBody.note = note;
+  const r = await call("POST", "/api/designs/" + encodeURIComponent(id) + "/submit", submitBody);
+  if (!r.ok) {
+    const d = r.data && typeof r.data === "object" ? r.data : {};
+    const { error, ...rest } = d;
+    throw new ToolError(r.status, error || ("HTTP " + r.status), { ...rest, design_id: id, created_draft: created });
+  }
+  return { ok: true, design_id: id, created, version: r.data.version, status: r.data.status, event: r.data.event, review_url: origin + "/d/" + id + "/review" };
+}
+
+// ---------------- MCP (Streamable HTTP, JSON responses) ----------------
+function rpcError(id, code, message, data) {
+  const e = { code, message };
+  if (data !== undefined) e.data = data;
+  return { jsonrpc: "2.0", id: id === undefined ? null : id, error: e };
+}
+function rpcResult(id, result) { return { jsonrpc: "2.0", id, result }; }
+
+async function mcpMessage(msg, env, ctx, user, origin) {
+  if (!msg || typeof msg !== "object" || Array.isArray(msg) || msg.jsonrpc !== "2.0" || typeof msg.method !== "string") {
+    return rpcError(msg && msg.id, -32600, "Invalid Request");
+  }
+  const isNotification = msg.id === undefined || msg.id === null;
+  if (isNotification) return null; // notifications/initialized và các notification khác: không trả lời
+  switch (msg.method) {
+    case "initialize": {
+      const want = msg.params && typeof msg.params.protocolVersion === "string" ? msg.params.protocolVersion : "";
+      return rpcResult(msg.id, {
+        protocolVersion: MCP_PROTOCOL_VERSIONS.includes(want) ? want : MCP_LATEST_PROTOCOL,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "detail-design", title: "Detail Design", version: "1.0.0" },
+        instructions: "Detail Design (Holatech). Acting as " + user.name + " (" + user.email + "). Read designs, stories, documents and comments; add comments; submit designs for review. Approving and deleting are only possible on the web.",
+      });
+    }
+    case "ping":
+      return rpcResult(msg.id, {});
+    case "tools/list":
+      return rpcResult(msg.id, { tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) });
+    case "tools/call": {
+      const params = msg.params || {};
+      const name = typeof params.name === "string" ? params.name : "";
+      if (!TOOLS.some((t) => t.name === name)) return rpcError(msg.id, -32602, "Unknown tool: " + name);
+      try {
+        const out = await runTool(name, params.arguments, env, ctx, user, origin);
+        return rpcResult(msg.id, { content: [{ type: "text", text: JSON.stringify(out, null, 2) }], structuredContent: out, isError: false });
+      } catch (e) {
+        if (e instanceof ToolError) {
+          const err = { error: e.message, status: e.status, ...e.extra };
+          return rpcResult(msg.id, { content: [{ type: "text", text: JSON.stringify(err, null, 2) }], structuredContent: err, isError: true });
+        }
+        console.error("mcp tool error", name, String(e && e.stack || e));
+        return rpcResult(msg.id, { content: [{ type: "text", text: "Lỗi máy chủ" }], isError: true });
+      }
+    }
+    default:
+      return rpcError(msg.id, -32601, "Method not found: " + msg.method);
+  }
+}
+
+async function mcpEndpoint(req, env, ctx, user, url) {
+  if (req.method === "GET" || req.method === "DELETE") {
+    return new Response(null, { status: 405, headers: { allow: "POST", "cache-control": "no-store" } });
+  }
+  if (req.method !== "POST") return json({ error: "Phương thức không được hỗ trợ" }, 405, { allow: "POST" });
+  const origin = req.headers.get("origin");
+  if (origin && origin !== url.origin) return json({ error: "Origin không được phép" }, 403);
+  let body;
+  try { body = await req.json(); } catch { return json(rpcError(null, -32700, "Parse error"), 400); }
+  if (Array.isArray(body)) {
+    if (!body.length) return json(rpcError(null, -32600, "Invalid Request"), 400);
+    const out = [];
+    for (const m of body) { const r = await mcpMessage(m, env, ctx, user, url.origin); if (r) out.push(r); }
+    return out.length ? json(out) : new Response(null, { status: 202 });
+  }
+  const r = await mcpMessage(body, env, ctx, user, url.origin);
+  return r ? json(r) : new Response(null, { status: 202 });
+}
+
+// ---------------- REST API v1 ----------------
+async function restV1(req, env, ctx, user, url) {
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+  const method = req.method;
+  const origin = url.origin;
+  const sp = url.searchParams;
+  const body = method === "GET" ? undefined : ((await readJson(req)) || {});
+  const q = (k) => sp.get(k) || undefined;
+  let tool = null, args = {};
+  let m;
+  if (path === "/api/v1" || path === "/api/v1/") {
+    return json({ name: "detail-design", api: "v1", user: { email: user.email, name: user.name }, mcp: origin + "/mcp",
+      endpoints: ["GET /api/v1/me", "GET /api/v1/projects", "GET /api/v1/designs", "GET /api/v1/designs/{id}", "GET /api/v1/designs/{id}/comments", "POST /api/v1/designs/{id}/comments",
+        "POST /api/v1/designs", "POST /api/v1/designs/{id}/submit", "GET /api/v1/projects/{project}/stories", "GET /api/v1/stories/{id}",
+        "GET /api/v1/projects/{project}/documents", "GET /api/v1/projects/{project}/documents/{document}"] });
+  }
+  if (path === "/api/v1/me" && method === "GET") return json({ email: user.email, name: user.name });
+  if (path === "/api/v1/projects" && method === "GET") { tool = "list_projects"; }
+  else if (path === "/api/v1/designs" && method === "GET") { tool = "list_designs"; args = { project: q("project"), status: q("status"), query: q("query") ?? q("q"), page: q("page"), page_size: q("page_size") }; }
+  else if (path === "/api/v1/designs" && method === "POST") { tool = "submit_design"; args = { ...(body || {}) }; delete args.design_id; }
+  else if ((m = path.match(/^\/api\/v1\/designs\/([A-Za-z0-9_-]+)$/)) && method === "GET") { tool = "get_design"; args = { design_id: m[1], version: q("version") ?? q("v") }; }
+  else if ((m = path.match(/^\/api\/v1\/designs\/([A-Za-z0-9_-]+)\/submit$/)) && method === "POST") { tool = "submit_design"; args = { ...(body || {}), design_id: m[1] }; }
+  else if ((m = path.match(/^\/api\/v1\/designs\/([A-Za-z0-9_-]+)\/comments$/))) {
+    if (method === "GET") { tool = "list_comments"; args = { design_id: m[1] }; }
+    else if (method === "POST") { tool = "add_comment"; args = { ...(body || {}), design_id: m[1] }; }
+  }
+  else if ((m = path.match(/^\/api\/v1\/projects\/([^/]+)\/stories$/)) && method === "GET") { tool = "list_stories"; args = { project: decodeURIComponent(m[1]), status: q("status") }; }
+  else if ((m = path.match(/^\/api\/v1\/stories\/([A-Za-z0-9_-]+)$/)) && method === "GET") { tool = "get_story"; args = { story_id: m[1] }; }
+  else if ((m = path.match(/^\/api\/v1\/projects\/([^/]+)\/documents$/)) && method === "GET") { tool = "list_documents"; args = { project: decodeURIComponent(m[1]) }; }
+  else if ((m = path.match(/^\/api\/v1\/projects\/([^/]+)\/documents\/([^/]+)$/)) && method === "GET") { tool = "get_document"; args = { project: decodeURIComponent(m[1]), document: decodeURIComponent(m[2]), version: q("version") }; }
+  if (!tool) return json({ error: "Không tìm thấy endpoint" }, 404);
+  try {
+    const out = await runTool(tool, args, env, ctx, user, origin);
+    return json(out, tool === "add_comment" || (tool === "submit_design") ? (method === "POST" ? 201 : 200) : 200);
+  } catch (e) {
+    if (e instanceof ToolError) return json({ error: e.message, ...e.extra }, e.status >= 400 && e.status < 600 ? e.status : 400);
+    throw e;
+  }
+}
+
+async function tokenApiEntry(req, baseEnv, ctx) {
+  const env = Object.create(baseEnv);
+  const url = new URL(req.url);
+  const path = url.pathname;
+  try {
+    if (path !== "/mcp" && !path.startsWith("/api/v1")) return unauthorized("Không tìm thấy");
+    const auth = await authenticateApiToken(req, env);
+    if (!auth) return unauthorized();
+    const user = auth.user;
+    await loadProjects(env);
+    user.singularName = singularName(env);
+    await recordUser(env, user, path);
+    if (path === "/mcp") return await mcpEndpoint(req, env, ctx, user, url);
+    return await restV1(req, env, ctx, user, url);
+  } catch (e) {
+    console.error("token api unhandled", String(e && e.stack || e));
+    return json({ error: "Lỗi máy chủ" }, 500);
+  }
+}
+
 // ---------------- Router ----------------
 export default {
   async fetch(req, baseEnv, ctx) {
+    // /mcp và /api/v1: chỉ xác thực bằng token API cá nhân (không qua Cloudflare Access).
+    if (isTokenApiPath(new URL(req.url).pathname)) return tokenApiEntry(req, baseEnv, ctx);
+    return routeApp(req, baseEnv, ctx, null);
+  },
+};
+
+// forcedUser: danh tính chủ token khi MCP/REST gọi lại handler của web.
+async function routeApp(req, baseEnv, ctx, forcedUser) {
     const env = Object.create(baseEnv);
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method;
-    const user = await authenticate(req, env, url);
+    const user = forcedUser || await authenticate(req, env, url);
     if (!user) return accessDenied(path);
     if (user.bot) {
       if (!reviewBotAllowed(method, path)) return json({ error: "Design Review (bot) chỉ được đọc design và gửi comment" }, 403);
@@ -1366,6 +1907,9 @@ export default {
         return new Response(res.body, { status: res.status, headers: h });
       }
       if (path === "/login") return Response.redirect(new URL("/", url).toString(), 302);
+
+      const tokensResponse = await tokensApi(req, env, user, path, method);
+      if (tokensResponse) return tokensResponse;
 
       const projectsResponse = await projectsApi(req, env, user, path, method);
       if (projectsResponse) return projectsResponse;
@@ -1731,5 +2275,4 @@ export default {
       console.error("unhandled", String(e && e.stack || e));
       return path.startsWith("/api/") ? json({ error: "Lỗi máy chủ" }, 500) : new Response("Lỗi máy chủ", { status: 500 });
     }
-  },
-};
+}

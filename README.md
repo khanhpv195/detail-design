@@ -30,3 +30,19 @@ See [CLAUDE.md](CLAUDE.md) for the project structure, configuration, and develop
 ## Contributing
 
 Work on a branch and open a pull request to `main`. Never deploy to production or access remote D1 from a development machine. Only the maintainer deploys.
+
+## MCP and REST API for agents
+
+Create a personal token on the **Token API** page (`/tokens`), then connect Claude Code:
+
+```sh
+claude mcp add --transport http detail-design https://detail-design.khanhpoly.workers.dev/mcp --header "Authorization: Bearer dd_xxx"
+```
+
+REST example:
+
+```sh
+curl -s -H "Authorization: Bearer dd_xxx" "https://detail-design.khanhpoly.workers.dev/api/v1/designs?status=review"
+```
+
+See [CLAUDE.md](CLAUDE.md#mcp-server-and-rest-api-for-agents) for the tool list and endpoints.

@@ -98,7 +98,7 @@ await test("trang gốc, danh sách design và chuyển hướng", async () => {
   const home = await ok(A, "GET", "/");
   assert(home.text.includes('data-page="projects"'));
   const nav = [...home.text.matchAll(/<a class="topnav" href="([^"]+)">([^<]+)<\/a>/g)].map(m => [m[1], m[2]]);
-  assert.deepEqual(nav, [["/", "Dự án"], ["/designs", "Danh sách design"]]);
+  assert.deepEqual(nav, [["/", "Dự án"], ["/designs", "Danh sách design"], ["/tokens", "Token API"]]);
   const list = await ok(A, "GET", "/designs?status=draft");
   assert(list.text.includes('data-page="list"'));
   for (const base of [A, M, D]) {

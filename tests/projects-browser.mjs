@@ -180,7 +180,7 @@ try {
     assert.equal(new URL(a.url()).pathname, "/designs");
     assert.equal(new URL(a.url()).search, "?status=draft");
     await a.waitForSelector("#new-design");
-    assert.deepEqual(await a.$$eval(".topnav", els => els.map(e => e.textContent.trim())), ["Dự án", "Danh sách design"]);
+    assert.deepEqual(await a.$$eval(".topnav", els => els.map(e => e.textContent.trim())), ["Dự án", "Danh sách design", "Token API"]);
 
     await a.goto(A + "/projects/" + id + "#settings", { waitUntil: "networkidle0" });
     await click(a, "delete-project", id);
