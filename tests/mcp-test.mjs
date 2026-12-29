@@ -1,5 +1,9 @@
 // Kiểm thử token API cá nhân, MCP (/mcp) và REST (/api/v1). Chạy qua tests/projects-local.mjs.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { createHash, randomBytes } from "node:crypto";
 
 const A = process.env.DD_ADMIN, M = process.env.DD_MEMBER, D = process.env.DD_DUNG;
 const notes = async () => (await fetch(process.env.DD_NOTIFICATIONS)).json();
@@ -13,7 +17,41 @@ async function web(base, method, path, body, status) {
   if (status !== undefined) assert.equal(r.status, status, method + " " + path + " -> " + r.status + " " + text.slice(0, 300));
   return { status: r.status, data, headers: r.headers };
 }
+function findDb(dir) {
+  for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const f = path.join(dir, e.name);
+    if (e.isDirectory()) { const found = findDb(f); if (found) return found; }
+    else if (e.name.endsWith(".sqlite")) {
+      const c = new DatabaseSync(f);
+      const ok = c.prepare("SELECT name FROM sqlite_master WHERE name='api_tokens'").get();
+      c.close();
+      if (ok) return f;
+    }
+  }
+}
+function localDb(sql, ...args) {
+  const c = new DatabaseSync(findDb(path.join(process.env.DD_TEST_TMP, "state")));
+  try {
+    c.exec("PRAGMA busy_timeout=5000");
+    if (sql.startsWith("SELECT")) return c.prepare(sql).all(...args).map(r => ({ ...r }));
+    c.prepare(sql).run(...args);
+    return [];
+  } finally { c.close(); }
+}
+const tokenRows = () => localDb("SELECT id, user_email, name, revoked_at FROM api_tokens ORDER BY id");
+
 async function createToken(base, name) {
+  // Only the admin can manage tokens on the web. Seed other users' tokens locally
+  // to keep checking that MCP/REST still apply the token owner's permissions.
+  if (base !== A) {
+    const token = "dd_" + randomBytes(32).toString("base64url");
+    const id = randomBytes(6).toString("hex");
+    const email = base === M ? "member@holatech.tech" : base === D ? "dungnv@hola.tech" : null;
+    assert.ok(email);
+    localDb("INSERT INTO api_tokens (id, user_email, name, token_hash, prefix, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      id, email, name, createHash("sha256").update(token).digest("hex"), token.slice(0, 9), new Date().toISOString());
+    return { token, info: { id, name } };
+  }
   const r = await web(base, "POST", "/api/tokens", { name }, 201);
   assert.match(r.data.token, /^dd_[A-Za-z0-9_-]{43}$/);
   return r.data;
@@ -67,10 +105,10 @@ await test("tạo token trên web: hiện một lần, danh sách chỉ có pref
   assert.equal(list[0].prefix, tokens.admin.token.slice(0, 9));
   assert.ok(!JSON.stringify(list).includes(tokens.admin.token));
   assert.equal(list[0].name, "Claude admin");
-  const mlist = (await web(M, "GET", "/api/tokens", undefined, 200)).data.tokens;
-  assert.deepEqual(mlist.map(t => t.id), [tokens.member.info.id]);
+  const mlist = await web(M, "GET", "/api/tokens", undefined, 403);
+  assert.equal(mlist.data.tokens, undefined);
   // Không thu hồi được token của người khác
-  await web(M, "DELETE", "/api/tokens/" + tokens.admin.info.id, undefined, 404);
+  await web(M, "DELETE", "/api/tokens/" + tokens.admin.info.id, undefined, 403);
   // Chặn yêu cầu khác nguồn
   const x = await fetch(A + "/api/tokens", { method: "POST", headers: { "content-type": "application/json", origin: "https://evil.example" }, body: "{}" });
   assert.equal(x.status, 403);
@@ -87,9 +125,13 @@ await test("không có token / token sai / token đã thu hồi: 401 trên /mcp 
   }
   // Cookie/phiên web (LOCAL_DEV_EMAIL) không thay được token
   assert.equal((await fetch(A + "/api/v1/projects")).status, 401);
-  const tmp = await createToken(M, "revoke me");
+  const tmp = await createToken(A, "revoke me");
   assert.equal((await rest(tmp.token, "GET", "/api/v1/projects")).status, 200);
-  await web(M, "DELETE", "/api/tokens/" + tmp.info.id, undefined, 200);
+  await web(A, "DELETE", "/api/tokens/" + tmp.info.id, undefined, 200);
+  const memberTemp = await createToken(M, "revoke member locally");
+  assert.equal((await rest(memberTemp.token, "GET", "/api/v1/projects")).status, 200);
+  localDb("UPDATE api_tokens SET revoked_at = ? WHERE id = ?", new Date().toISOString(), memberTemp.info.id);
+  assert.equal((await rest(memberTemp.token, "GET", "/api/v1/projects")).status, 401);
   assert.equal((await rest(tmp.token, "GET", "/api/v1/projects")).status, 401);
   assert.equal((await rpc(tmp.token, "tools/list")).status, 401);
   // Token không mở được các trang/API web khác khi không có Access (đường dẫn khác vẫn theo Access)
@@ -286,6 +328,42 @@ await test("REST không mở approve/xoá; endpoint lạ 404", async () => {
   const idx = await rest(tokens.admin.token, "GET", "/api/v1");
   assert.equal(idx.status, 200);
   assert.equal(idx.data.api, "v1");
+});
+
+await test("Token API chỉ dành cho admin: người khác không thấy link, trang và API trả 403", async () => {
+  for (const base of [M, D]) {
+    for (const url of ["/", "/designs", "/khong-ton-tai"]) {
+      const body = await (await fetch(base + url)).text();
+      assert.ok(body.includes('class="topbar'), base + " " + url);
+      assert.ok(!body.includes('href="/tokens"'), base + " " + url);
+    }
+    for (const method of ["GET", "POST"]) {
+      const r = await fetch(base + "/tokens", { method });
+      assert.equal(r.status, 403, base + " " + method + " /tokens");
+      assert.ok(!(await r.text()).includes('id="tokens-app"'));
+    }
+    const own = base === M ? tokens.member : tokens.dung;
+    const before = tokenRows();
+    await web(base, "GET", "/api/tokens", undefined, 403);
+    await web(base, "POST", "/api/tokens", { name: "Không được tạo" }, 403);
+    await web(base, "DELETE", "/api/tokens/" + tokens.admin.info.id, undefined, 403);
+    await web(base, "DELETE", "/api/tokens/" + own.info.id, undefined, 403);
+    await web(base, "DELETE", "/api/tokens", undefined, 403);
+    assert.deepEqual(tokenRows(), before);
+  }
+  for (const url of ["/", "/designs"]) {
+    const body = await (await fetch(A + url)).text();
+    assert.ok(body.includes('href="/tokens"'), url);
+  }
+  const adminPage = await fetch(A + "/tokens");
+  assert.equal(adminPage.status, 200);
+  assert.ok((await adminPage.text()).includes('id="tokens-app"'));
+  const made = await createToken(A, "admin still works");
+  const listed = (await web(A, "GET", "/api/tokens", undefined, 200)).data.tokens;
+  assert.ok(listed.some(x => x.id === made.info.id && !x.revoked_at));
+  assert.equal((await rest(made.token, "GET", "/api/v1/me")).status, 200);
+  await web(A, "DELETE", "/api/tokens/" + made.info.id, undefined, 200);
+  assert.equal((await rest(made.token, "GET", "/api/v1/me")).status, 401);
 });
 
 console.log("ALL MCP TESTS PASSED: " + passed);

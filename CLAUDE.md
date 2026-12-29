@@ -79,7 +79,7 @@ Claude Code and other agents can connect directly to read projects, designs, sto
 
 ### Create a personal token
 
-1. Sign in to the web app and open **Token API** in the top bar (https://detail-design.khanhpoly.workers.dev/tokens).
+1. Sign in to the web app as the admin account (the only account that can see or manage tokens) and open **Token API** in the top bar (https://detail-design.khanhpoly.workers.dev/tokens).
 2. Enter a name and click **+ Tạo token**. The token (`dd_...`) is shown **once**; copy it and store it somewhere safe.
 3. The same page lists your tokens (prefix, created, last used) and lets you revoke them. A revoked token is rejected immediately.
 
@@ -142,4 +142,5 @@ Requests without a valid, non-revoked token get HTTP 401. Errors return `{"error
 
 - `/mcp` and `/api/v1/*` are handled before the Cloudflare Access check and accept only `Authorization: Bearer dd_...`. A separate Cloudflare Access application bypasses Access for those paths so clients without an Access session can reach the Worker. All other paths still require Access.
 - Tool calls re-run the existing web handlers in-process with the token owner's identity, so validation, permissions and submit notifications (Lark, review webhook, Jira) are the same as on the web.
+- The **Token API** link, the `/tokens` page, and all `/api/tokens` endpoints (create, list, revoke) are restricted to the admin account. Other signed-in users get HTTP 403 from the page and the endpoints.
 - Tokens live in the `api_tokens` table (migration `0008_api_tokens.sql`).

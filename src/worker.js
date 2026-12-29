@@ -574,8 +574,9 @@ function storedContent(d, latest) {
   try { if (d.draft_json) return JSON.parse(d.draft_json); } catch {}
   return latest ? latest.content : null;
 }
-function topbar() {
-  return '<header class="topbar no-print"><div class="topbar-in"><a class="brand" href="/">Detail Design<span>Holatech</span></a><a class="topnav" href="/">Dự án</a><a class="topnav" href="/designs">Danh sách design</a><a class="topnav" href="/tokens">Token API</a></div></header>';
+function isTokenAdmin(user) { return !!user && !user.bot && user.email === APPROVER_EMAIL; }
+function topbar(user) {
+  return '<header class="topbar no-print"><div class="topbar-in"><a class="brand" href="/">Detail Design<span>Holatech</span></a><a class="topnav" href="/">Dự án</a><a class="topnav" href="/designs">Danh sách design</a>' + (isTokenAdmin(user) ? '<a class="topnav" href="/tokens">Token API</a>' : '') + '</div></header>';
 }
 
 
@@ -1341,7 +1342,7 @@ async function projectsApi(req, env, user, path, method) {
 }
 
 // ---------------- Personal API tokens, MCP server and REST API v1 ----------------
-// Người dùng đã đăng nhập tạo token cá nhân (dd_...) tại /tokens. Claude Code / agent gọi
+// Chỉ quản trị viên tạo token cá nhân (dd_...) tại /tokens. Claude Code / agent gọi
 // POST /mcp (MCP Streamable HTTP, JSON-RPC) hoặc /api/v1/* (REST) với header "Authorization: Bearer dd_...".
 // Mọi thao tác chạy lại đúng handler của web (routeApp) với danh tính chủ token, nên quyền giống hệt web.
 const API_TOKEN_RE = /^dd_[A-Za-z0-9_-]{32,128}$/;
@@ -1377,9 +1378,13 @@ function sameOriginOrNone(req) {
 async function tokensApi(req, env, user, path, method) {
   if (!(path === "/api/tokens" || path.startsWith("/api/tokens/") || path === "/tokens")) return null;
   if (user.bot || !user.email) return json({ error: "Chỉ người dùng đã đăng nhập mới quản lý được token" }, 403);
+  if (!isTokenAdmin(user)) {
+    if (path === "/tokens") return html(page("Không có quyền", topbar(user) + '<main class="wrap"><div class="alert err">Chỉ quản trị viên mới quản lý được Token API.</div></main>', "none"), 403);
+    return json({ error: "Chỉ quản trị viên mới quản lý được Token API" }, 403);
+  }
   if (path === "/tokens") {
     if (method !== "GET") return json({ error: "Phương thức không được hỗ trợ" }, 405);
-    return html(page("Token API — Detail Design", topbar() + '<main class="wrap" id="tokens-app"><div class="empty">Đang tải…</div></main>', "tokens", { user: userBoot(user) }));
+    return html(page("Token API — Detail Design", topbar(user) + '<main class="wrap" id="tokens-app"><div class="empty">Đang tải…</div></main>', "tokens", { user: userBoot(user) }));
   }
   if (method !== "GET" && !sameOriginOrNone(req)) return json({ error: "Yêu cầu không cùng nguồn" }, 403);
   if (path === "/api/tokens" && method === "GET") {
@@ -1923,28 +1928,28 @@ async function routeApp(req, baseEnv, ctx, forcedUser) {
       if ((path === "/" || /^\/projects\/(new|[A-Za-z0-9_-]+)$/.test(path)) && method === "GET") {
         const pid = path === "/" ? "" : path.slice("/projects/".length);
         if (isSingularReviewer(user) && pid && pid !== "singular") {
-          return html(page("Không có quyền", topbar() + "<main class=\"wrap\"><div class=\"alert err\">" + SINGULAR_ONLY_MSG + "</div></main>", "none"), 403);
+          return html(page("Không có quyền", topbar(user) + "<main class=\"wrap\"><div class=\"alert err\">" + SINGULAR_ONLY_MSG + "</div></main>", "none"), 403);
         }
         if (pid && pid !== "new" && !projectById(env, pid)) {
-          return html(page("Không tìm thấy", topbar() + "<main class=\"wrap\"><div class=\"alert err\">Không tìm thấy dự án này.</div></main>", "none"), 404);
+          return html(page("Không tìm thấy", topbar(user) + "<main class=\"wrap\"><div class=\"alert err\">Không tìm thấy dự án này.</div></main>", "none"), 404);
         }
         const users = await listUsers(env);
-        return html(page("Dự án — Detail Design", topbar() + "<main class=\"wrap\" id=\"projects-app\"><div class=\"empty\">Đang tải…</div></main>", "projects",
+        return html(page("Dự án — Detail Design", topbar(user) + "<main class=\"wrap\" id=\"projects-app\"><div class=\"empty\">Đang tải…</div></main>", "projects",
           { ...bootProjects(env, user), projectId: pid, authors: users.map(u => u.name), users: isSingularReviewer(user) ? users.filter(u => u.email === SINGULAR_REVIEWER_EMAIL || u.email === APPROVER_EMAIL) : users, user: userBoot(user, isSingularReviewer(user) ? singularName(env) : "") }));
       }
 
       if (path === "/designs" && method === "GET") {
-        return html(page("Danh sách Detail Design", topbar() + "\n<main class=\"wrap\">\n  <div class=\"page-head\"><h1>Danh sách Detail Design</h1><span style=\"flex:1\"></span>" + (isSingularReviewer(user) ? "" : "<button class=\"btn primary\" id=\"new-design\">+ Tạo design mới</button>") + "</div>\n  <div class=\"filters\" id=\"filters\"></div>\n  <div class=\"card\" id=\"list\"><div class=\"empty\">Đang tải…</div></div>\n<div id=\"pager\"></div>\n  </main>", "list", { ...bootProjects(env, user), authors: (await listUsers(env)).map((u) => u.name), users: await listUsers(env), jira: jiraEnabled(env), user: userBoot(user) }));
+        return html(page("Danh sách Detail Design", topbar(user) + "\n<main class=\"wrap\">\n  <div class=\"page-head\"><h1>Danh sách Detail Design</h1><span style=\"flex:1\"></span>" + (isSingularReviewer(user) ? "" : "<button class=\"btn primary\" id=\"new-design\">+ Tạo design mới</button>") + "</div>\n  <div class=\"filters\" id=\"filters\"></div>\n  <div class=\"card\" id=\"list\"><div class=\"empty\">Đang tải…</div></div>\n<div id=\"pager\"></div>\n  </main>", "list", { ...bootProjects(env, user), authors: (await listUsers(env)).map((u) => u.name), users: await listUsers(env), jira: jiraEnabled(env), user: userBoot(user) }));
       }
       let m;
       if ((m = path.match(/^\/d\/([A-Za-z0-9_-]+)(\/review|\/print)?$/)) && method === "GET") {
         const d = await getDesign(env, m[1]);
-        if (!d) return html(page("Không tìm thấy", topbar() + "<main class=\"wrap\"><div class=\"alert err\">Không tìm thấy design này. <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 404);
-        if (singularReviewerBlocked(user, d.project)) return html(page("Không có quyền", topbar() + "<main class=\"wrap\"><div class=\"alert err\">" + SINGULAR_ONLY_MSG + ". <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 403);
+        if (!d) return html(page("Không tìm thấy", topbar(user) + "<main class=\"wrap\"><div class=\"alert err\">Không tìm thấy design này. <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 404);
+        if (singularReviewerBlocked(user, d.project)) return html(page("Không có quyền", topbar(user) + "<main class=\"wrap\"><div class=\"alert err\">" + SINGULAR_ONLY_MSG + ". <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 403);
         let view = m[2] === "/review" ? "review" : m[2] === "/print" ? "print" : "editor";
         if (view === "editor" && isSingularReviewer(user)) return Response.redirect(new URL("/d/" + d.id + "/review", url).toString(), 302);
         const titles = { review: "Review", print: "Bản in", editor: "Soạn" };
-        return html(page(titles[view] + ": " + (d.title || "Detail Design"), (view === "print" ? "" : topbar()) + "<main class=\"wrap\" id=\"app\"><div class=\"empty\">Đang tải…</div></main>", view, { id: d.id, ...bootProjects(env, user), authors: (await listUsers(env)).map((u) => u.name), users: await listUsers(env), jira: jiraEnabled(env), user: userBoot(user, d.project) }));
+        return html(page(titles[view] + ": " + (d.title || "Detail Design"), (view === "print" ? "" : topbar(user)) + "<main class=\"wrap\" id=\"app\"><div class=\"empty\">Đang tải…</div></main>", view, { id: d.id, ...bootProjects(env, user), authors: (await listUsers(env)).map((u) => u.name), users: await listUsers(env), jira: jiraEnabled(env), user: userBoot(user, d.project) }));
       }
 
       if ((m = path.match(/^\/api\/jira\/([^/]+)$/)) && method === "GET") {
@@ -2270,7 +2275,7 @@ async function routeApp(req, baseEnv, ctx, forcedUser) {
           return json({ events: r.results.map((e) => ({ ...e, detail: e.detail ? JSON.parse(e.detail) : null })) });
         }
       }
-      return path.startsWith("/api/") ? json({ error: "Không tìm thấy" }, 404) : html(page("Không tìm thấy", topbar() + "<main class=\"wrap\"><div class=\"alert err\">Trang không tồn tại. <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 404);
+      return path.startsWith("/api/") ? json({ error: "Không tìm thấy" }, 404) : html(page("Không tìm thấy", topbar(user) + "<main class=\"wrap\"><div class=\"alert err\">Trang không tồn tại. <a href=\"/designs\">Về danh sách</a></div></main>", "none"), 404);
     } catch (e) {
       console.error("unhandled", String(e && e.stack || e));
       return path.startsWith("/api/") ? json({ error: "Lỗi máy chủ" }, 500) : new Response("Lỗi máy chủ", { status: 500 });

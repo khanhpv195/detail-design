@@ -33,7 +33,7 @@ Work on a branch and open a pull request to `main`. Never deploy to production o
 
 ## MCP and REST API for agents
 
-Create a personal token on the **Token API** page (`/tokens`), then connect Claude Code:
+As the admin (the only account that can manage tokens), create a personal token on the **Token API** page (`/tokens`), then connect Claude Code:
 
 ```sh
 claude mcp add --transport http detail-design https://detail-design.khanhpoly.workers.dev/mcp --header "Authorization: Bearer dd_xxx"
