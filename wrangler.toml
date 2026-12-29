@@ -1,0 +1,15 @@
+name = "detail-design"
+main = "src/worker.js"
+compatibility_date = "2025-12-01"
+workers_dev = true
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+run_worker_first = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "detail-design"
+database_id = "9b7e02da-e79f-4e4a-917f-aecbae56894b"
+migrations_dir = "migrations"

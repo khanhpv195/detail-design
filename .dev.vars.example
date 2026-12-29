@@ -1,0 +1,26 @@
+# Copy to .dev.vars (gitignored). Leave integrations empty for local development.
+# Never commit real credentials or webhook URLs.
+
+# Jira: bearer (default) or basic (also requires JIRA_EMAIL below)
+JIRA_AUTH_MODE=
+JIRA_BASE_URL=
+JIRA_TOKEN=
+
+# Lark notifications
+LARK_WEBHOOK_URL=
+LARK_WEBHOOK_URL_SINGULAR=
+
+# Review bot and review submission webhook
+REVIEW_BOT_CLIENT_ID=
+REVIEW_WEBHOOK_SECRET=
+REVIEW_WEBHOOK_URL=
+
+# Local authentication bypass; only works on localhost and 127.0.0.1.
+# Use the maintainer email below to test admin permissions:
+# LOCAL_DEV_EMAIL=khanhpv@holatech.tech
+LOCAL_DEV_EMAIL=
+
+# Optional additional settings
+# JIRA_EMAIL=
+# JIRA_COMMENTS_ENABLED=false
+# LARK_SIGNING_SECRET=

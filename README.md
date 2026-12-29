@@ -1,0 +1,32 @@
+# Detail Design
+
+An internal app for managing projects, user stories, project documents, and versioned software designs, including comments and reviews. It runs as a Cloudflare Worker with a D1 database. The UI is mainly in Vietnamese.
+
+Keep this repository **private**. It contains internal configuration, but no production data or credentials.
+
+## Getting started
+
+Requires Node.js 24+, Python 3, and Chrome or Chromium for browser tests.
+
+```sh
+npm ci --prefix tools
+npm install --prefix tools --no-save wrangler@4.176.0
+cp .dev.vars.example .dev.vars
+tools/node_modules/.bin/wrangler d1 migrations apply DB --local
+tools/node_modules/.bin/wrangler dev --local --ip 127.0.0.1 --port 8787 --var LOCAL_DEV_EMAIL:khanhpv@holatech.tech
+```
+
+Open http://127.0.0.1:8787.
+
+## Build and test
+
+```sh
+node tools/bundle.mjs
+node tests/projects-local.mjs
+```
+
+See [CLAUDE.md](CLAUDE.md) for the project structure, configuration, and development conventions.
+
+## Contributing
+
+Work on a branch and open a pull request to `main`. Never deploy to production or access remote D1 from a development machine. Only the maintainer deploys.
