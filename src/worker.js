@@ -1577,7 +1577,7 @@ const TOOLS = [
   },
   {
     name: "submit_design",
-    description: "Submit a detail design for review, exactly like the web 'Gửi review' button (same validation, status change, Lark, review webhook and Jira notifications). Without design_id it creates a new design and submits it; with design_id it submits a new version of that design. content is the structured design content (see get_design 'content'); if omitted for an existing design, its saved draft or latest version is submitted. Approving, requesting changes and deleting are not available through the API.",
+    description: "Submit a detail design for review, exactly like the web 'Gửi review' button (same validation, status change, Lark, review webhook and Jira notifications). Without design_id it creates a new design and submits it; with design_id it submits a new version of that design. content is the structured design content (see get_design 'content'); if omitted for an existing design, its saved draft or latest version is submitted. Approving, requesting changes and deleting have their own tools (review_design, delete_design).",
     inputSchema: { type: "object", properties: {
       design_id: { type: "string", description: "Existing design id to submit a new version of. Omit to create a new design." },
       project: { type: "string", description: "Project id or name. Required for a new design unless content.project is set." },
@@ -1590,11 +1590,162 @@ const TOOLS = [
     }, additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: false },
   },
+  {"name":"get_project","description":"Read one project: details (goals, scope, owner, default reviewer, masked Lark webhook status), its user stories, designs and documents.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."}},"additionalProperties":false,"required":["project"]},"annotations":{"readOnlyHint":true}},
+  {"name":"list_users","description":"List users who can be chosen as design author or reviewer (display name and email).","inputSchema":{"type":"object","properties":{},"additionalProperties":false},"annotations":{"readOnlyHint":true}},
+  {"name":"lookup_jira","description":"Look up a Jira issue (summary, status, assignee) the way the web editor does.","inputSchema":{"type":"object","properties":{"key":{"type":"string","description":"Jira issue key, e.g. JUUS-123."}},"additionalProperties":false,"required":["key"]},"annotations":{"readOnlyHint":true}},
+  {"name":"get_design_version","description":"Read one saved version of a design (structured content).","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"version":{"type":"integer","minimum":1,"description":"Version number. Omit for the latest."}},"additionalProperties":false,"required":["design_id"]},"annotations":{"readOnlyHint":true}},
+  {"name":"list_design_events","description":"Read the event log of a design (submissions, reviews, reviewer changes, notification results).","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."}},"additionalProperties":false,"required":["design_id"]},"annotations":{"readOnlyHint":true}},
+  {"name":"get_design_stories","description":"List the user stories linked to a design, plus all stories of its project.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."}},"additionalProperties":false,"required":["design_id"]},"annotations":{"readOnlyHint":true}},
+  {"name":"create_project","description":"Create a project, optionally with initial user stories.","inputSchema":{"type":"object","properties":{"name":{"type":"string","description":"Project name (unique)."},"description":{"type":"string","description":"Short description."},"owner":{"type":"string","description":"Owner display name. Default: the token owner."},"default_reviewer":{"type":"string","description":"Default reviewer display name."},"jira_url":{"type":"string","description":"HTTPS Jira link."},"goals":{"type":"string","description":"Goals."},"scope_in":{"type":"string","description":"In scope."},"scope_out":{"type":"string","description":"Out of scope."},"lark_webhook_url":{"type":"string","description":"Lark group webhook URL for this project (write-only; never returned)."},"stories":{"type":"array","items":{"type":"object"},"description":"Optional initial stories: {title, as_role, want, benefit, acceptance, priority}."}},"additionalProperties":false,"required":["name"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"update_project","description":"Edit project settings (name, description, owner, default reviewer, Jira link, goals, scope, Lark webhook). Only the given fields change. Renaming keeps design links.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"name":{"type":"string","description":"New name."},"description":{"type":"string","description":"Short description."},"owner":{"type":"string","description":"Owner."},"default_reviewer":{"type":"string","description":"Default reviewer."},"jira_url":{"type":"string","description":"HTTPS Jira link."},"goals":{"type":"string","description":"Goals."},"scope_in":{"type":"string","description":"In scope."},"scope_out":{"type":"string","description":"Out of scope."},"lark_webhook_url":{"type":"string","description":"New Lark webhook URL (write-only; never returned)."},"clear_lark_webhook":{"type":"boolean","description":"Remove the project Lark webhook."}},"additionalProperties":false,"required":["project"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"archive_project","description":"Archive a project (read-only until restored). Requires confirm: true.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["project","confirm"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"restore_project","description":"Restore an archived project.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."}},"additionalProperties":false,"required":["project"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"get_project_deletion","description":"Preview what deleting a project would remove (counts of designs, stories, links). Admin only.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."}},"additionalProperties":false,"required":["project"]},"annotations":{"readOnlyHint":true}},
+  {"name":"delete_project","description":"Permanently delete a project and its designs, stories and documents (a snapshot is kept for restore). Admin only. Requires confirm: true and confirm_name equal to the project name.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."},"confirm_name":{"type":"string","description":"Exact current project name."}},"additionalProperties":false,"required":["project","confirm","confirm_name"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"create_design","description":"Create a new detail design as a draft (not submitted). Same checks as the web 'Tạo design mới'.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"title":{"type":"string","description":"Feature title."},"jira":{"type":"string","description":"Jira key."},"author":{"type":"string","description":"Author display name. Default: the token owner."},"story_ids":{"type":"array","items":{"type":"string"},"description":"User stories of the same project to link; their text pre-fills section 1."}},"additionalProperties":false,"required":["project"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"save_design_draft","description":"Save the server-side draft of a design (autosave on the web), without creating a version.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"content":{"type":"object","description":"Structured design content (same shape as get_design 'content')."}},"additionalProperties":false,"required":["design_id","content"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"save_design_version","description":"Save a new version of a design without submitting it for review.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"content":{"type":"object","description":"Structured design content (same shape as get_design 'content')."},"author":{"type":"string","description":"Author of this version."},"note":{"type":"string","description":"Change note."}},"additionalProperties":false,"required":["design_id","content"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"review_design","description":"Approve a design or request changes, like the web review buttons (same permissions and Lark/Jira notifications). Approve: admin, or the Singular reviewer on Singular designs. Request changes needs a comment.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"decision":{"type":"string","enum":["approve","request_changes"]},"comment":{"type":"string","description":"Review comment (required for request_changes)."},"version":{"type":"integer","minimum":0,"description":"Version reviewed. Default: latest."}},"additionalProperties":false,"required":["design_id","decision"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"set_design_reviewer","description":"Change the reviewer of a design (admin, or the design author while not approved).","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"reviewer":{"type":"string","description":"Reviewer display name or email."}},"additionalProperties":false,"required":["design_id","reviewer"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"delete_design","description":"Permanently delete a design with its versions and comments. Admin only. Requires confirm: true.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["design_id","confirm"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"delete_comment","description":"Delete a comment on a design (own comments, or any comment for the admin). Requires confirm: true.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"comment_id":{"type":"integer","description":"Comment id from list_comments."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["design_id","comment_id","confirm"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"link_design_stories","description":"Replace the set of user stories linked to a design (the web 'Chọn user story' → 'Lưu liên kết'). Pass an empty list to unlink all.","inputSchema":{"type":"object","properties":{"design_id":{"type":"string","description":"Design id."},"story_ids":{"type":"array","items":{"type":"string"},"description":"Story ids of the design's project."}},"additionalProperties":false,"required":["design_id","story_ids"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"create_story","description":"Create one user story in a project.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"title":{"type":"string","description":"Story title."},"as_role":{"type":"string","description":"As a (role)."},"want":{"type":"string","description":"I want."},"benefit":{"type":"string","description":"So that."},"acceptance":{"type":"array","items":{},"description":"Acceptance criteria: strings or {text, done}."},"priority":{"type":"string","enum":["high","medium","low"]}},"additionalProperties":false,"required":["project","title"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"import_stories","description":"Import several user stories at once (all saved or none).","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"stories":{"type":"array","items":{"type":"object"},"description":"Stories: {title, as_role, want, benefit, acceptance, priority}."}},"additionalProperties":false,"required":["project","stories"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"update_story","description":"Edit a user story's content or priority.","inputSchema":{"type":"object","properties":{"story_id":{"type":"string","description":"Story id."},"title":{"type":"string","description":"Story title."},"as_role":{"type":"string","description":"As a (role)."},"want":{"type":"string","description":"I want."},"benefit":{"type":"string","description":"So that."},"acceptance":{"type":"array","items":{},"description":"Acceptance criteria: strings or {text, done}."},"priority":{"type":"string","enum":["high","medium","low"]},"revision":{"type":"integer","description":"Revision last read; rejects the edit if someone else changed the story."}},"additionalProperties":false,"required":["story_id"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"transition_story","description":"Change a user story's status (draft, review, approved), like the web status buttons. Approving: admin, or the Singular reviewer on Singular.","inputSchema":{"type":"object","properties":{"story_id":{"type":"string","description":"Story id."},"status":{"type":"string","enum":["draft","review","approved"]},"comment":{"type":"string","description":"Optional comment (required when the Singular reviewer sends a story back)."},"revision":{"type":"integer"}},"additionalProperties":false,"required":["story_id","status"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"delete_story","description":"Permanently delete a user story. Admin only. Requires confirm: true.","inputSchema":{"type":"object","properties":{"story_id":{"type":"string","description":"Story id."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["story_id","confirm"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"add_story_comment","description":"Add a comment to a user story as the token owner.","inputSchema":{"type":"object","properties":{"story_id":{"type":"string","description":"Story id."},"body":{"type":"string","description":"Comment text."}},"additionalProperties":false,"required":["story_id","body"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"link_story_designs","description":"Replace the set of designs linked to a user story.","inputSchema":{"type":"object","properties":{"story_id":{"type":"string","description":"Story id."},"design_ids":{"type":"array","items":{"type":"string"},"description":"Design ids of the story's project."}},"additionalProperties":false,"required":["story_id","design_ids"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"bulk_update_stories","description":"Bulk action on several stories of a project: delete (admin, confirm: true), change priority, change status, or link them to designs.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"ids":{"type":"array","items":{"type":"string"},"description":"Story ids."},"action":{"type":"string","enum":["delete","priority","status","link"]},"priority":{"type":"string","enum":["high","medium","low"]},"status":{"type":"string","enum":["draft","review","approved"]},"comment":{"type":"string","description":"Comment for status changes."},"design_ids":{"type":"array","items":{"type":"string"},"description":"Design ids for action link."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["project","ids","action"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
+  {"name":"create_document","description":"Create a project document (PRD, FDD, questions, other) with its first version.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"title":{"type":"string","description":"Document title."},"kind":{"type":"string","enum":["prd","fdd","questions","other"]},"body_md":{"type":"string","description":"Markdown content."},"version_label":{"type":"string","description":"First version label. Default v1.0."},"slug":{"type":"string","description":"Optional slug."},"sort_order":{"type":"integer"}},"additionalProperties":false,"required":["project","title","body_md"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"update_document","description":"Edit a document's title, kind or sort order.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"document":{"type":"string","description":"Document id or slug."},"title":{"type":"string","description":"Title."},"kind":{"type":"string","enum":["prd","fdd","questions","other"]},"sort_order":{"type":"integer"}},"additionalProperties":false,"required":["project","document"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"add_document_version","description":"Add a new version (Markdown) to a document.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"document":{"type":"string","description":"Document id or slug."},"version_label":{"type":"string","description":"New version label, e.g. v0.4."},"body_md":{"type":"string","description":"Markdown content."},"title":{"type":"string","description":"Optional new title."},"kind":{"type":"string","enum":["prd","fdd","questions","other"]}},"additionalProperties":false,"required":["project","document","version_label","body_md"]},"annotations":{"readOnlyHint":false,"destructiveHint":false}},
+  {"name":"delete_document","description":"Permanently delete a document and all its versions. Admin only. Requires confirm: true.","inputSchema":{"type":"object","properties":{"project":{"type":"string","description":"Project id or name."},"document":{"type":"string","description":"Document id or slug."},"confirm":{"type":"boolean","description":"Must be true to perform this destructive action."}},"additionalProperties":false,"required":["project","document","confirm"]},"annotations":{"readOnlyHint":false,"destructiveHint":true}},
 ];
+
+// ---------------- Full-parity tools (web actions exposed to MCP / REST) ----------------
+function pick(args, keys) {
+  const out = {};
+  for (const k of keys) if (args[k] !== undefined) out[k] = args[k];
+  return out;
+}
+function requireConfirm(args, what) {
+  if (args.confirm !== true) throw new ToolError(400, "Thao tác " + what + " cần confirm: true (destructive action; pass confirm: true to proceed)");
+}
+function needProjectArg(env, user, args) {
+  const p = projectArg(env, user, args);
+  if (!p) throw new ToolError(400, "Thiếu project");
+  return p;
+}
+function maskSecrets(v) {
+  if (Array.isArray(v)) return v.map(maskSecrets);
+  if (v && typeof v === "object") {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "lark_webhook_url") continue;
+      out[k] = maskSecrets(x);
+    }
+    return out;
+  }
+  return v;
+}
+const enc = (s) => encodeURIComponent(String(s));
+const STORY_FIELDS = ["title", "as_role", "want", "benefit", "acceptance", "priority"];
+const PROJECT_FIELDS = ["name", "description", "owner", "default_reviewer", "jira_url", "goals", "scope_in", "scope_out", "lark_webhook_url", "clear_lark_webhook"];
+
+async function runFullTool(name, args, env, ctx, user, origin) {
+  const call = async (method, path, body) => maskSecrets(unwrap(await internalCall(env, ctx, origin, user, method, path, body)));
+  const design = () => enc(needStr(args, "design_id", 64));
+  const story = () => enc(needStr(args, "story_id", 64));
+  const docPath = () => "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/documents/" + enc(needStr(args, "document", 200));
+  switch (name) {
+    case "get_project": return call("GET", "/api/projects/" + enc(needProjectArg(env, user, args).id));
+    case "list_users": return call("GET", "/api/users");
+    case "lookup_jira": return call("GET", "/api/jira/" + enc(needStr(args, "key", 60)));
+    case "get_design_version": { const v = argInt(args, "version"); return call("GET", "/api/designs/" + design() + "/version" + (v ? "?v=" + v : "")); }
+    case "list_design_events": return call("GET", "/api/designs/" + design() + "/events");
+    case "get_design_stories": return call("GET", "/api/designs/" + design() + "/stories");
+
+    case "create_project": {
+      const b = pick(args, [...PROJECT_FIELDS, "stories"]);
+      if (typeof b.name !== "string" || !b.name.trim()) throw new ToolError(400, "Nhập tên dự án");
+      return call("POST", "/api/projects", b);
+    }
+    case "update_project": return call("PATCH", "/api/projects/" + enc(needProjectArg(env, user, args).id), pick(args, PROJECT_FIELDS));
+    case "archive_project": requireConfirm(args, "lưu trữ dự án"); return call("POST", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/archive", {});
+    case "restore_project": return call("POST", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/restore", {});
+    case "get_project_deletion": return call("GET", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/deletion");
+    case "delete_project": {
+      requireConfirm(args, "xoá dự án");
+      const p = needProjectArg(env, user, args);
+      if (typeof args.confirm_name !== "string" || !args.confirm_name) throw new ToolError(400, "Cần confirm_name là tên dự án");
+      return call("DELETE", "/api/projects/" + enc(p.id), { confirm_name: args.confirm_name });
+    }
+
+    case "create_design": {
+      const p = needProjectArg(env, user, args);
+      const b = { project_id: p.id, author: argStr(args, "author", 120) || user.name, ...pick(args, ["title", "jira", "story_ids"]) };
+      return call("POST", "/api/designs", b);
+    }
+    case "save_design_draft": {
+      if (!args.content || typeof args.content !== "object" || Array.isArray(args.content)) throw new ToolError(400, "content phải là object");
+      return call("PUT", "/api/designs/" + design() + "/draft", { content: args.content });
+    }
+    case "save_design_version": {
+      if (!args.content || typeof args.content !== "object" || Array.isArray(args.content)) throw new ToolError(400, "content phải là object");
+      return call("POST", "/api/designs/" + design() + "/versions", { content: args.content, ...pick(args, ["author", "note"]) });
+    }
+    case "review_design": {
+      const decision = argStr(args, "decision", 30);
+      if (decision !== "approve" && decision !== "request_changes") throw new ToolError(400, "decision phải là approve hoặc request_changes");
+      return call("POST", "/api/designs/" + design() + "/review", { decision, ...pick(args, ["comment", "version"]) });
+    }
+    case "set_design_reviewer": return call("PATCH", "/api/designs/" + design() + "/reviewer", { reviewer: needStr(args, "reviewer", 120) });
+    case "delete_design": requireConfirm(args, "xoá design"); return call("DELETE", "/api/designs/" + design());
+    case "delete_comment": {
+      requireConfirm(args, "xoá nhận xét");
+      const cid = argInt(args, "comment_id");
+      if (!cid || cid < 1) throw new ToolError(400, "comment_id không hợp lệ");
+      return call("DELETE", "/api/designs/" + design() + "/comments/" + cid);
+    }
+    case "link_design_stories": {
+      if (!Array.isArray(args.story_ids)) throw new ToolError(400, "story_ids phải là danh sách");
+      return call("PUT", "/api/designs/" + design() + "/stories", { story_ids: args.story_ids });
+    }
+
+    case "create_story": return call("POST", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/stories", pick(args, STORY_FIELDS));
+    case "import_stories": {
+      if (!Array.isArray(args.stories)) throw new ToolError(400, "stories phải là danh sách");
+      return call("POST", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/import", { stories: args.stories });
+    }
+    case "update_story": return call("PATCH", "/api/stories/" + story(), pick(args, [...STORY_FIELDS, "revision"]));
+    case "transition_story": return call("POST", "/api/stories/" + story() + "/transition", { status: needStr(args, "status", 20), ...pick(args, ["comment", "revision"]) });
+    case "delete_story": requireConfirm(args, "xoá user story"); return call("DELETE", "/api/stories/" + story());
+    case "add_story_comment": return call("POST", "/api/stories/" + story() + "/comments", { body: typeof args.body === "string" ? args.body : "" });
+    case "link_story_designs": {
+      if (!Array.isArray(args.design_ids)) throw new ToolError(400, "design_ids phải là danh sách");
+      return call("PUT", "/api/stories/" + story() + "/designs", { design_ids: args.design_ids });
+    }
+    case "bulk_update_stories": {
+      const action = argStr(args, "action", 20);
+      if (action === "delete") requireConfirm(args, "xoá nhiều user story");
+      return call("PATCH", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/stories", { action, ...pick(args, ["ids", "priority", "status", "comment", "design_ids"]) });
+    }
+
+    case "create_document": return call("POST", "/api/projects/" + enc(needProjectArg(env, user, args).id) + "/documents", pick(args, ["title", "kind", "body_md", "version_label", "slug", "sort_order"]));
+    case "update_document": return call("PATCH", docPath(), pick(args, ["title", "kind", "sort_order"]));
+    case "add_document_version": return call("POST", docPath() + "/versions", pick(args, ["version_label", "body_md", "title", "kind"]));
+    case "delete_document": requireConfirm(args, "xoá tài liệu"); return call("DELETE", docPath());
+    default: return undefined;
+  }
+}
+const FULL_TOOL_NAMES = new Set(["get_project","list_users","lookup_jira","get_design_version","list_design_events","get_design_stories","create_project","update_project","archive_project","restore_project","get_project_deletion","delete_project","create_design","save_design_draft","save_design_version","review_design","set_design_reviewer","delete_design","delete_comment","link_design_stories","create_story","import_stories","update_story","transition_story","delete_story","add_story_comment","link_story_designs","bulk_update_stories","create_document","update_document","add_document_version","delete_document"]);
 
 async function runTool(name, args, env, ctx, user, origin) {
   args = args && typeof args === "object" && !Array.isArray(args) ? args : {};
   const call = (method, path, body) => internalCall(env, ctx, origin, user, method, path, body);
+  if (FULL_TOOL_NAMES.has(name)) return runFullTool(name, args, env, ctx, user, origin);
   switch (name) {
     case "list_projects": {
       const d = unwrap(await call("GET", "/api/projects"));
@@ -1830,11 +1981,18 @@ async function restV1(req, env, ctx, user, url) {
   let m;
   if (path === "/api/v1" || path === "/api/v1/") {
     return json({ name: "detail-design", api: "v1", user: { email: user.email, name: user.name }, mcp: origin + "/mcp",
-      endpoints: ["GET /api/v1/me", "GET /api/v1/projects", "GET /api/v1/designs", "GET /api/v1/designs/{id}", "GET /api/v1/designs/{id}/comments", "POST /api/v1/designs/{id}/comments",
+      endpoints: ["GET /api/v1/me", "GET /api/v1/tools", "POST /api/v1/tools/{tool} (JSON body = tool arguments; every MCP tool)", "GET /api/v1/projects", "GET /api/v1/designs", "GET /api/v1/designs/{id}", "GET /api/v1/designs/{id}/comments", "POST /api/v1/designs/{id}/comments",
         "POST /api/v1/designs", "POST /api/v1/designs/{id}/submit", "GET /api/v1/projects/{project}/stories", "GET /api/v1/stories/{id}",
         "GET /api/v1/projects/{project}/documents", "GET /api/v1/projects/{project}/documents/{document}"] });
   }
   if (path === "/api/v1/me" && method === "GET") return json({ email: user.email, name: user.name });
+  if (path === "/api/v1/tools" && method === "GET") return json({ tools: TOOLS.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, annotations })) });
+  let tm;
+  if ((tm = path.match(/^\/api\/v1\/tools\/([a-z_]+)$/)) && method === "POST") {
+    if (!TOOLS.some((t) => t.name === tm[1])) return json({ error: "Unknown tool: " + tm[1] }, 404);
+    tool = tm[1];
+    args = body && typeof body === "object" ? body : {};
+  }
   if (path === "/api/v1/projects" && method === "GET") { tool = "list_projects"; }
   else if (path === "/api/v1/designs" && method === "GET") { tool = "list_designs"; args = { project: q("project"), status: q("status"), query: q("query") ?? q("q"), page: q("page"), page_size: q("page_size") }; }
   else if (path === "/api/v1/designs" && method === "POST") { tool = "submit_design"; args = { ...(body || {}) }; delete args.design_id; }

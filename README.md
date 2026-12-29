@@ -46,3 +46,5 @@ curl -s -H "Authorization: Bearer dd_xxx" "https://detail-design.khanhpoly.worke
 ```
 
 See [CLAUDE.md](CLAUDE.md#mcp-server-and-rest-api-for-agents) for the tool list and endpoints.
+
+The MCP server and REST API cover every web action under the token owner's permissions, including linking user stories, reviews, projects, stories and documents. Every tool is also callable with `POST /api/v1/tools/{tool}`. See the full tool list in CLAUDE.md.

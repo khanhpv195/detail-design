@@ -106,8 +106,56 @@ Replace `dd_xxx` with your token. Then ask Claude to list designs, read a design
 | `list_documents` / `get_document` | Project documents / one document as Markdown |
 | `submit_design` | Submit a new design, or a new version of an existing one, for review |
 
-Approving, requesting changes and deleting are not available through MCP or the API; use the web app.
+The original tools above cover reading, commenting and submitting. The tools below add the remaining web actions.
 
+### Full parity with the web app
+
+Every action a signed-in user can perform on the web is available as a tool. Each call runs the same server handler as the web with the token owner's identity, so the same per-user permissions apply (for example only the admin approves or deletes, and the Singular reviewer is limited to Singular). Token management stays web-only and admin-only.
+
+| Tool | Purpose |
+|---|---|
+| `get_project` | One project with its stories, designs and documents |
+| `list_users` | Users selectable as author or reviewer |
+| `lookup_jira` | Jira issue summary, status and assignee |
+| `get_design_version` | One saved version of a design |
+| `list_design_events` | Event log of a design |
+| `get_design_stories` | Stories linked to a design, plus the project's stories |
+| `create_project` | Create a project, optionally with initial stories |
+| `update_project` | Edit project settings, including the Lark webhook (write-only) |
+| `archive_project` | Archive a project (requires `confirm: true`) |
+| `restore_project` | Restore an archived project |
+| `get_project_deletion` | Preview a project deletion (admin only) |
+| `delete_project` | Delete a project (admin only; `confirm: true` and `confirm_name`) |
+| `create_design` | Create a design draft |
+| `save_design_draft` | Save a design's server-side draft |
+| `save_design_version` | Save a new design version without submitting |
+| `review_design` | Approve or request changes (same permissions as the web) |
+| `set_design_reviewer` | Change a design's reviewer |
+| `delete_design` | Delete a design (admin only; requires `confirm: true`) |
+| `delete_comment` | Delete a design comment (own comments, or any for the admin; requires `confirm: true`) |
+| `link_design_stories` | Replace the user stories linked to a design |
+| `create_story` | Create a user story |
+| `import_stories` | Import several user stories at once |
+| `update_story` | Edit a user story |
+| `transition_story` | Change a story's status (approve: admin, or Singular reviewer on Singular) |
+| `delete_story` | Delete a user story (admin only; requires `confirm: true`) |
+| `add_story_comment` | Comment on a user story |
+| `link_story_designs` | Replace the designs linked to a story |
+| `bulk_update_stories` | Bulk delete, priority, status or link for stories (delete requires `confirm: true`) |
+| `create_document` | Create a project document |
+| `update_document` | Edit a document's title, kind or order |
+| `add_document_version` | Add a document version |
+| `delete_document` | Delete a document (admin only; requires `confirm: true`) |
+
+Destructive tools (delete, archive) fail unless `confirm: true` is passed. Lark webhook URLs can be set but are never returned; responses only show the masked status.
+
+REST: every tool can be called with `POST /api/v1/tools/{tool}` and the tool arguments as the JSON body. `GET /api/v1/tools` lists all tools with their schemas.
+
+```sh
+curl -s -X POST -H "Authorization: Bearer dd_xxx" -H "content-type: application/json" \
+  -d '{"design_id":"<design_id>","story_ids":["<story_id>"]}' \
+  "https://detail-design.khanhpoly.workers.dev/api/v1/tools/link_design_stories"
+```
 ### REST API
 
 The same operations are available under `/api/v1` with the same bearer token:

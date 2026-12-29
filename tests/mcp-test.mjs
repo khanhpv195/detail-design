@@ -152,9 +152,9 @@ await test("MCP initialize, notifications/initialized, ping, tools/list", async 
   assert.equal(n.status, 202);
   assert.deepEqual((await rpc(tokens.admin.token, "ping")).data.result, {});
   const list = (await rpc(tokens.admin.token, "tools/list")).data.result.tools;
-  assert.deepEqual(list.map(t => t.name), ["list_projects", "list_designs", "get_design", "list_comments", "add_comment", "list_stories", "get_story", "list_documents", "get_document", "submit_design"]);
+  assert.deepEqual(list.map(t => t.name).slice(0, 10), ["list_projects", "list_designs", "get_design", "list_comments", "add_comment", "list_stories", "get_story", "list_documents", "get_document", "submit_design"]);
   for (const t of list) { assert.equal(t.inputSchema.type, "object"); assert.ok(t.description.length > 20); }
-  assert.ok(!list.some(t => /approve|delete|reject/.test(t.name)));
+  assert.ok(!list.some(t => /token/.test(t.name)), "token management stays web-only");
   const unknown = await rpc(tokens.admin.token, "tools/call", { name: "approve_design", arguments: {} });
   assert.equal(unknown.data.error.code, -32602);
   assert.equal((await rpc(tokens.admin.token, "resources/list")).data.error.code, -32601);
@@ -321,7 +321,7 @@ await test("stories và documents qua MCP/REST", async () => {
   assert.equal(noDoc.data.status, 404);
 });
 
-await test("REST không mở approve/xoá; endpoint lạ 404", async () => {
+await test("REST đường dẫn cũ không có approve/xoá (dùng /api/v1/tools); endpoint lạ 404", async () => {
   assert.equal((await rest(tokens.admin.token, "POST", "/api/v1/designs/" + designId + "/review", { decision: "approve" })).status, 404);
   assert.equal((await rest(tokens.admin.token, "DELETE", "/api/v1/designs/" + designId)).status, 404);
   assert.equal((await rest(tokens.admin.token, "GET", "/api/v1/khong-co")).status, 404);
