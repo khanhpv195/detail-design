@@ -328,12 +328,15 @@ section[id^="sec-s"] { scroll-margin-top: 80px; }
   .list-table table.design-list col.c-act { width: 84px; }
 }
 
-/* ---------- List: full chiều rộng màn hình (21/12/2026) ---------- */
-body[data-page="list"] .wrap { max-width: none; padding-left: 24px; padding-right: 24px; }
-body[data-page="list"] .topbar-in { max-width: none; padding-left: 24px; padding-right: 24px; }
+/* ---------- Tất cả trang: full chiều rộng màn hình (29/12/2026) ---------- */
+body .wrap { max-width: none; padding-left: 24px; padding-right: 24px; }
+body .topbar-in { max-width: none; padding-left: 24px; padding-right: 24px; }
 @media (max-width: 640px) {
-  body[data-page="list"] .wrap { padding-left: 12px; padding-right: 12px; }
-  body[data-page="list"] .topbar-in { padding-left: 12px; padding-right: 12px; }
+  body .wrap { padding-left: 12px; padding-right: 12px; }
+  body .topbar-in { padding-left: 12px; padding-right: 12px; }
+}
+@media print {
+  body:not([data-page="list"]) .wrap { padding: 0; }
 }
 /* Cột Dự án / Người viết riêng chỉ trên màn rộng; màn hẹp hơn gộp vào dòng meta dưới tên */
 

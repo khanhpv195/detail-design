@@ -103,3 +103,6 @@ kbd{font-family:var(--mono);font-size:10.5px;border:1px solid var(--line-strong)
 @media(max-width:860px){.pm-docs-layout{grid-template-columns:1fr}.pm-doc-nav{position:static;max-height:280px}}
 
 .pm-cardhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+
+/* Giới hạn độ dài dòng của văn bản trong tài liệu; bảng và ảnh dùng toàn bộ chiều rộng */
+.pm-md > p,.pm-md > ul,.pm-md > ol,.pm-md > blockquote{max-width:100ch}
